@@ -1,0 +1,81 @@
+# Methodology
+
+## Objective
+
+The objective of this repository is to harmonize district-level banking information from the Reserve Bank of India with household-level data from the Periodic Labour Force Survey.
+
+---
+
+## Data
+
+The following datasets are used.
+
+- RBI Basic Statistical Returns (BSR)
+- PLFS Unit Level Data
+
+District identifiers differ across datasets and survey years due to
+
+- spelling differences
+- district bifurcations
+- creation of new districts
+- administrative restructuring
+- district renaming
+
+---
+
+## Text Preprocessing
+
+State and district names were standardized by
+
+- converting to upper case
+- removing punctuation
+- removing brackets
+- removing special characters
+- replacing common abbreviations
+- standardizing spacing
+
+---
+
+## Concordance Development
+
+Separate concordance tables were prepared for every survey year.
+
+These tables include
+
+- historical district names
+- current district names
+- renamed districts
+- bifurcated districts
+- merged districts
+- alternate spellings
+
+Manual validation was undertaken for every unmatched district.
+
+---
+
+## Validation
+
+Each merge underwent
+
+- one-to-one merge validation
+- duplicate detection
+- unmatched district detection
+- manual verification
+- consistency checks
+
+District reorganizations were verified against official administrative notifications wherever available.
+
+Generative AI tools were used only to assist in identifying district reorganizations and historical district names. Final concordance tables were verified manually before merging.
+
+---
+
+## Output
+
+The repository provides
+
+- yearly concordance tables
+- merge scripts
+- documentation
+- examples
+
+allowing complete replication of the district harmonization process.
