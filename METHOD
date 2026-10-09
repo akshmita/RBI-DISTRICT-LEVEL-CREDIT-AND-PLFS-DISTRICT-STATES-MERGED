@@ -79,3 +79,384 @@ The repository provides
 - examples
 
 allowing complete replication of the district harmonization process.
+
+
+
+import pandas as pd
+import numpy as np
+import re
+from pathlib import Path
+
+# ==========================================================
+# 1. CONFIGURATION
+# ==========================================================
+
+YEARS = range(2018, 2026)
+
+CREDIT_FOLDER = Path("data/rbi")
+PLFS_FOLDER = Path("data/plfs_codes")
+OUTPUT_FOLDER = Path("output")
+CONCORDANCE_FOLDER = Path("concordance")
+
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+CONCORDANCE_FOLDER.mkdir(parents=True, exist_ok=True)
+
+# Expected annual input filenames:
+# data/rbi/credit_district_2018.csv
+# data/plfs_codes/District_codes_PLFS_2018.xlsx
+#
+# Change these paths if your actual filenames differ.
+
+# ==========================================================
+# 2. TEXT STANDARDISATION
+# ==========================================================
+
+def clean_text(value):
+    """Standardise state and district names."""
+
+    if pd.isna(value):
+        return np.nan
+
+    value = str(value).upper().strip()
+
+    # Standardise punctuation and spacing
+    value = value.replace("&", " AND ")
+    value = value.replace("-", " ")
+    value = value.replace("(", " ")
+    value = value.replace(")", " ")
+
+    value = re.sub(r"[^A-Z0-9 ]", "", value)
+    value = re.sub(r"\s+", " ", value).strip()
+
+    return value
+
+
+# ==========================================================
+# 3. STATE NAME CONCORDANCE
+# ==========================================================
+
+STATE_REPLACEMENTS = {
+    "ORISSA": "ODISHA",
+    "UTTARANCHAL": "UTTARAKHAND",
+    "PONDICHERRY": "PUDUCHERRY",
+    "NCT OF DELHI": "DELHI",
+    "ANDAMAN AND NICOBAR ISLANDS": "A AND N ISLANDS",
+    "ANDAMAN NICOBAR ISLANDS": "A AND N ISLANDS",
+    "JAMMU KASHMIR": "JAMMU AND KASHMIR",
+    "JAMMU AND KASHMIR": "JAMMU AND KASHMIR",
+    "JAMMU AND KASHMIR AND LADAKH": "JAMMU AND KASHMIR",
+    "DADRA AND NAGAR HAVELI AND DAMAN AND DIU":
+        "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
+    "DAMAN AND DIU AND D AND N HAVELI":
+        "DADRA AND NAGAR HAVELI AND DAMAN AND DIU",
+}
+
+
+# ==========================================================
+# 4. YEAR-SPECIFIC DISTRICT CONCORDANCE
+# ==========================================================
+# Keys refer to the CREDIT-SIDE district name AFTER clean_text().
+# Values refer to the PLFS district_key AFTER clean_text().
+#
+# Add the verified mappings for each year here.
+# Do not map districts solely on spelling if they belong
+# to different states or administrative units.
+
+DISTRICT_REPLACEMENTS_BY_YEAR = {
+
+    2018: {},
+    2019: {},
+    2020: {},
+    2021: {},
+    2022: {},
+    2023: {},
+    2024: {},
+
+    2025: {
+        "LAHUL SPITI": "LAHAUL AND SPITI",
+        "EAST NIMAR": "KHANDWA EAST NIMAR",
+        "WEST NIMAR": "KHARGONE WEST NIMAR",
+        "AHMADNAGAR": "AHILYANAGAR",
+        "BISHENPUR": "BISHNUPUR",
+        "JAGATSINGHPUR": "JAGATSINGHAPUR",
+        "RANGAREDDI": "RANGAREDDY",
+        "SHRAVASTI": "SHRAVASTI",
+        "PASCHIM BARDHAMAN": "PASCHIM BARDHAMAN",
+        "PURBA BARDHAMAN": "PURBA BARDHAMAN",
+        "NUH": "NUH MEWAT",
+    }
+}
+
+
+# ==========================================================
+# 5. STATE-SPECIFIC DISTRICT CORRECTIONS
+# ==========================================================
+# These corrections prevent identical district names in
+# different states from being incorrectly mapped.
+#
+# Format:
+# (state_key, cleaned_credit_district): PLFS district_key
+
+STATE_DISTRICT_OVERRIDES_BY_YEAR = {
+
+    2018: {},
+    2019: {},
+    2020: {},
+    2021: {},
+    2022: {},
+    2023: {},
+    2024: {},
+
+    2025: {
+        ("CHHATTISGARH", "BALRAMPUR"):
+            "BALRAMPUR RAMANUJGANJ",
+    }
+}
+
+
+# ==========================================================
+# 6. LOAD AND PREPARE PLFS DISTRICT CODEBOOK
+# ==========================================================
+
+def prepare_plfs(plfs_file):
+
+    plfs = pd.read_excel(plfs_file)
+
+    # Standardise column names
+    plfs.columns = plfs.columns.str.strip().str.upper()
+
+    plfs = plfs.rename(columns={
+        "STATE CODE": "state_code",
+        "STATE NAME": "state_name",
+        "DISTRICT CODE": "district_code",
+        "DISTRICT NAME": "district_name",
+    })
+
+    required = [
+        "state_code",
+        "state_name",
+        "district_code",
+        "district_name",
+    ]
+
+    missing = [c for c in required if c not in plfs.columns]
+
+    if missing:
+        raise ValueError(
+            f"Missing PLFS columns: {missing}. "
+            f"Available columns: {plfs.columns.tolist()}"
+        )
+
+    # Retain original identifiers and names
+    plfs["state_code"] = (
+        plfs["state_code"].astype("string").str.strip()
+    )
+    plfs["district_code"] = (
+        plfs["district_code"].astype("string").str.strip()
+    )
+
+    plfs["state_key"] = (
+        plfs["state_name"]
+        .apply(clean_text)
+        .replace(STATE_REPLACEMENTS)
+    )
+
+    plfs["district_key"] = plfs["district_name"].apply(clean_text)
+
+    # Check whether each state-district key identifies
+    # only one official code.
+    code_counts = (
+        plfs.groupby(["state_key", "district_key"])
+        [["state_code", "district_code"]]
+        .nunique()
+    )
+
+    ambiguous = code_counts[
+        (code_counts["state_code"] > 1)
+        | (code_counts["district_code"] > 1)
+    ]
+
+    if not ambiguous.empty:
+        raise ValueError(
+            "PLFS contains ambiguous state-district keys. "
+            "Inspect the codebook before merging:\n"
+            + ambiguous.to_string()
+        )
+
+    # Remove exact duplicates only after checking ambiguity
+    plfs = plfs.drop_duplicates(
+        subset=["state_key", "district_key"]
+    )
+
+    return plfs
+
+
+# ==========================================================
+# 7. PREPARE CREDIT DATA
+# ==========================================================
+
+def prepare_credit(credit_file, year):
+
+    credit = pd.read_csv(credit_file)
+
+    credit.columns = credit.columns.str.strip()
+
+    required = [
+        "State (Utilization)",
+        "District (Utilization)",
+    ]
+
+    missing = [c for c in required if c not in credit.columns]
+
+    if missing:
+        raise ValueError(
+            f"Missing RBI credit columns: {missing}"
+        )
+
+    credit["state_key"] = (
+        credit["State (Utilization)"]
+        .apply(clean_text)
+        .replace(STATE_REPLACEMENTS)
+    )
+
+    credit["district_key"] = (
+        credit["District (Utilization)"]
+        .apply(clean_text)
+    )
+
+    # Apply the current year's verified district mappings
+    replacements = DISTRICT_REPLACEMENTS_BY_YEAR.get(year, {})
+
+    credit["district_key"] = (
+        credit["district_key"].replace(replacements)
+    )
+
+    # Apply state-specific corrections
+    overrides = STATE_DISTRICT_OVERRIDES_BY_YEAR.get(year, {})
+
+    for (state, district), target in overrides.items():
+
+        mask = (
+            (credit["state_key"] == state)
+            & (credit["district_key"] == district)
+        )
+
+        credit.loc[mask, "district_key"] = target
+
+    credit["year"] = year
+
+    return credit
+
+
+# ==========================================================
+# 8. MERGE RBI CREDIT WITH PLFS DISTRICT CODES
+# ==========================================================
+
+def merge_year(year):
+
+    credit_file = CREDIT_FOLDER / f"credit_district_{year}.csv"
+    plfs_file = PLFS_FOLDER / f"District_codes_PLFS_{year}.xlsx"
+
+    if not credit_file.exists():
+        print(f"{year}: credit file not found; skipped.")
+        return
+
+    if not plfs_file.exists():
+        print(f"{year}: PLFS codebook not found; skipped.")
+        return
+
+    credit = prepare_credit(credit_file, year)
+    plfs = prepare_plfs(plfs_file)
+
+    # Preserve all RBI credit observations.
+    # PLFS codes are attached using harmonised identifiers.
+    merged = credit.merge(
+        plfs[
+            [
+                "state_key",
+                "district_key",
+                "state_code",
+                "district_code",
+                "state_name",
+                "district_name",
+            ]
+        ],
+        on=["state_key", "district_key"],
+        how="left",
+        validate="m:1",
+        indicator=True,
+        suffixes=("", "_plfs"),
+    )
+
+    # Explicit credit-side district code field
+    merged["credit_district_code"] = merged["district_code"]
+
+    # Record the merge status
+    merged["match_status"] = np.where(
+        merged["_merge"].eq("both"),
+        "matched",
+        "unmatched",
+    )
+
+    # Save the full matched dataset
+    merged.drop(columns="_merge").to_csv(
+        OUTPUT_FOLDER / f"credit_district_{year}_with_codes.csv",
+        index=False,
+    )
+
+    # Save unmatched district combinations for review
+    unmatched = (
+        merged.loc[
+            merged["match_status"] == "unmatched",
+            [
+                "State (Utilization)",
+                "District (Utilization)",
+                "state_key",
+                "district_key",
+            ],
+        ]
+        .drop_duplicates()
+        .sort_values(
+            ["State (Utilization)", "District (Utilization)"]
+        )
+    )
+
+    unmatched.to_csv(
+        OUTPUT_FOLDER / f"unmatched_{year}.csv",
+        index=False,
+    )
+
+    # Save the year-specific concordance actually used
+    concordance = merged[
+        [
+            "State (Utilization)",
+            "District (Utilization)",
+            "state_key",
+            "district_key",
+            "state_code",
+            "district_code",
+            "match_status",
+        ]
+    ].drop_duplicates()
+
+    concordance.to_excel(
+        CONCORDANCE_FOLDER / f"concordance_{year}.xlsx",
+        index=False,
+    )
+
+    print(
+        f"{year}: "
+        f"{(merged['match_status'] == 'matched').sum()} matched rows; "
+        f"{len(unmatched)} unmatched district combinations."
+    )
+
+
+# ==========================================================
+# 9. RUN ALL YEARS
+# ==========================================================
+
+for year in YEARS:
+    merge_year(year)
+
+print("\nProcessing completed.")
+
